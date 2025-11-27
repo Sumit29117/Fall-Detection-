@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fall Detection Dashboard</title>
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Inter', sans-serif; }
+  .card { background: #1e293b; border-radius: 12px; padding: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
+  .alert-banner {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    background: #ef4444; color: white; padding: 12px 24px;
+    font-size: 18px; font-weight: 600;
+    border-radius: 8px; display: none;
+    animation: blink 0.8s linear infinite;
+    z-index: 1000;
+  }
+  @keyframes blink { 50% { opacity: 0.4; } }
+</style>
+</head>
+<body class="p-6">
+
+<div id="alertBanner" class="alert-banner">⚠️ FALL DETECTED!</div>
+
+<header class="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center">
+  <div>
+    <h1 class="text-3xl font-bold text-blue-400">Fall Detection Dashboard</h1>
+    <p class="text-gray-400">Real-time Monitoring </p>
+  </div>
+
+  <div class="mt-4 sm:mt-0 flex items-center space-x-6">
+    <div id="clock" class="text-xl font-mono text-yellow-300">--:--:--</div>
+    <div id="status" class="text-sm font-semibold">
+      <span id="statusDot" class="inline-block w-3 h-3 bg-gray-500 rounded-full mr-1"></span>
+      <span id="statusText">Checking...</span>
+    </div>
+  </div>
+</header>
+
+<div class="grid sm:grid-cols-3 gap-4 mb-8">
+  <div class="card text-center">
+    <p class="text-gray-400">Total Falls</p>
+    <h2 id="stat-total" class="text-2xl font-bold text-white">0</h2>
+  </div>
+  <div class="card text-center">
+    <p class="text-gray-400">Average Probability</p>
+    <h2 id="stat-avgprob" class="text-2xl font-bold text-green-400">0</h2>
+  </div>
+  <div class="card text-center">
+    <p class="text-gray-400">Latest Fall</p>
+    <h2 id="stat-last" class="text-lg text-yellow-300">N/A</h2>
+  </div>
+</div>
+
+<div class="card mb-6">
+  <div class="flex justify-between items-center mb-2">
+    <h3 class="text-xl font-semibold text-blue-300">Fall Probability Trend</h3>
+    <p id="lastUpdated" class="text-sm text-gray-400 italic">Last updated: --:--:--</p>
+  </div>
+  <canvas id="probChart" height="100"></canvas>
+</div>
+
+<div>
+  <h3 class="text-xl font-semibold mb-3 text-blue-300">Fall Records</h3>
+  <div id="list" class="grid sm:grid-cols-3 gap-4"></div>
+</div>
+
+<script>
+const API_URL = "http://127.0.0.1:5000/api/falls";
+let chart = null;
+let lastCount = 0;
+
+function showAlert() {
+  const banner = document.getElementById('alertBanner');
+  banner.style.display = 'block';
+  setTimeout(() => { banner.style.display = 'none'; }, 6000);
+}
+
+function updateClock() {
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString();
+  document.getElementById('clock').textContent = timeStr;
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+async function checkSystemStatus() {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  try {
+    const res = await fetch(API_URL, { method: 'GET' });
+    if (res.ok) {
+      dot.className = "inline-block w-3 h-3 bg-green-500 rounded-full mr-1";
+      text.textContent = "Online";
+    } else {
+      throw new Error('Bad response');
+    }
+  } catch (e) {
+    dot.className = "inline-block w-3 h-3 bg-red-500 rounded-full mr-1";
+    text.textContent = "Offline";
+  }
+}
+setInterval(checkSystemStatus, 5000);
+checkSystemStatus();
+
+async function fetchFalls(){
+  try {
+    const res = await fetch(API_URL);
+    const data = await res.json();
+
+    const now = new Date();
+    document.getElementById('lastUpdated').innerText =
+      "Last updated: " + now.toLocaleTimeString();
+
+    if (data.length > lastCount && lastCount !== 0) {
+      showAlert();
+    }
+    lastCount = data.length;
+    updateDashboard(data);
+  } catch (e) {
+    console.error('Error fetching falls:', e);
+  }
+}
+
+function updateDashboard(data){
+  document.getElementById('stat-total').innerText = data.length;
+  if(data.length){
+    const avg = data.reduce((a,b)=>a+Number(b.probability||0),0)/data.length;
+    document.getElementById('stat-avgprob').innerText = avg.toFixed(2);
+    document.getElementById('stat-last').innerText = data[0].timestamp;
+  }
+
+  const ctx = document.getElementById('probChart').getContext('2d');
+  const labels = data.slice(0,10).map(i=>i.timestamp.split(' ')[1]);
+  const probs = data.slice(0,10).map(i=>i.probability);
+  if(chart) chart.destroy();
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets:[{ label:'Probability', data:probs, borderColor:'#3b82f6', backgroundColor:'rgba(59,130,246,0.2)', fill:true, tension:0.3 }] },
+    options: { plugins:{legend:{display:false}}, scales:{y:{min:0,max:1}} }
+  });
+
+  const list = document.getElementById('list');
+  list.innerHTML = data.map(it=>`
+    <div class="card">
+      <img src="${it.image || 'https://via.placeholder.com/300x160?text=No+Image'}" class="w-full rounded">
+      <div class="mt-2 text-sm text-gray-300">
+        <div><b>${it.timestamp}</b></div>
+        <div>ax:${it.ax} | ay:${it.ay} | az:${it.az}</div>
+        <div>prob:${Number(it.probability).toFixed(2)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+
+fetchFalls();
+setInterval(fetchFalls, 5000);
+</script>
+</body>
+</html>
